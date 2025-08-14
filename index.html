@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="az">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Ailə Büdcəsi (Pulsuz)</title>
+  <!-- TailwindCSS via CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Icons -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <!-- Chart.js (isteğe bağlı, aylıq qrafik üçün) -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <!-- Firebase v9 compat (sadə istifadə üçün) -->
+  <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-firestore-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-auth-compat.js"></script>
+  <meta name="description" content="Sadə və pulsuz ailə büdcə idarəetməsi. WhatsApp linki ilə paylaşın." />
+  <style>
+    /* Mobildə yapışqan alt düymə */
+    .fab { position: fixed; right: 1rem; bottom: 1rem; }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800">
+  <header class="max-w-4xl mx-auto px-4 pt-6 pb-2">
+    <div class="flex items-center justify-between">
+      <h1 class="text-2xl font-bold">Ailə Büdcəsi</h1>
+      <div class="text-sm text-slate-500" id="householdBadge"></div>
+    </div>
+    <p class="text-slate-500 mt-1">Bu linki WhatsApp-da paylaşın: hər ikiniz eyni <span class="font-semibold">home</span> kodu ilə daxil olun (məs: <code>?home=norm</code>).</p>
+  </header>
+
+  <main class="max-w-4xl mx-auto px-4 pb-24">
+    <!-- Tez əlavə formu -->
+    <section class="bg-white rounded-2xl shadow p-4 md:p-6 mt-3">
+      <h2 class="text-lg font-semibold mb-4">Xərc/Gəlir əlavə et</h2>
+      <form id="txForm" class="grid md:grid-cols-6 gap-3">
+        <input type="date" id="date" class="border rounded-xl px-3 py-2 md:col-span-1" required />
+        <select id="type" class="border rounded-xl px-3 py-2 md:col-span-1" required>
+          <option value="expense">Xərc</option>
+          <option value="income">Gəlir</option>
+        </select>
+        <input type="text" id="category" class="border rounded-xl px-3 py-2 md:col-span-1" placeholder="Kateqoriya (məs: Market)" required />
+        <input type="text" id="title" class="border rounded-xl px-3 py-2 md:col-span-2" placeholder="Qısa təsvir" />
+        <input type="number" step="0.01" id="amount" class="border rounded-xl px-3 py-2 md:col-span-1" placeholder="Məbləğ" required />
+        <select id="who" class="border rounded-xl px-3 py-2 md:col-span-1" required>
+          <option value="Husband">Mən</option>
+          <option value="Wife">Həyat yoldaşım</option>
+        </select>
+        <button class="bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl px-4 py-2 md:col-span-1" type="submit">Əlavə et</button>
+        <button id="exportBtn" class="bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl px-4 py-2 md:col-span-1" type="button">CSV ixrac</button>
+      </form>
+      <p id="formMsg" class="text-sm text-green-600 mt-2 hidden">Yadda saxlanıldı ✔</p>
+    </section>
+
+    <!-- Ay seçimi və balanslar -->
+    <section class="mt-6 grid md:grid-cols-3 gap-4">
+      <div class="bg-white rounded-2xl shadow p-5">
+        <label class="text-sm text-slate-500">Ay</label>
+        <input type="month" id="monthPicker" class="border rounded-xl px-3 py-2 w-full mt-1" />
+      </div>
+      <div class="bg-white rounded-2xl shadow p-5">
+        <div class="text-sm text-slate-500">Bu ayın xərcləri</div>
+        <div id="sumExpense" class="text-2xl font-bold mt-1">0 ₼</div>
+      </div>
+      <div class="bg-white rounded-2xl shadow p-5">
+        <div class="text-sm text-slate-500">Bu ayın gəlirləri</div>
+        <div id="sumIncome" class="text-2xl font-bold mt-1">0 ₼</div>
+      </div>
+    </section>
+
+    <!-- Qrafik -->
+    <section class="mt-6 bg-white rounded-2xl shadow p-5">
+      <h2 class="text-lg font-semibold mb-2">Kateqoriyalara görə xərclər</h2>
+      <canvas id="catChart" height="120"></canvas>
+    </section>
+
+    <!-- Cədvəl -->
+    <section class="mt-6 bg-white rounded-2xl shadow p-2 md:p-5">
+      <div class="flex items-center justify-between mb-3">
+        <h2 class="text-lg font-semibold">Əməliyyatlar</h2>
+        <div class="text-sm text-slate-500" id="count"></div>
+      </div>
+      <div class="overflow-x-auto">
+        <table class="min-w-full text-sm">
+          <thead class="text-left text-slate-500">
+            <tr>
+              <th class="py-2 pr-4">Tarix</th>
+              <th class="py-2 pr-4">Kim</th>
+              <th class="py-2 pr-4">Tip</th>
+              <th class="py-2 pr-4">Kateqoriya</th>
+              <th class="py-2 pr-4">Təsvir</th>
+              <th class="py-2 pr-4">Məbləğ</th>
+              <th class="py-2 pr-4">Sil</th>
+            </tr>
+          </thead>
+          <tbody id="tbody"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <!-- Sürətli əlavə üçün FAB -->
+  <button id="quickAdd" class="fab bg-indigo-600 hover:bg-indigo-700 text-white rounded-full p-4 shadow-lg active:scale-95">
+    <i data-lucide="plus"></i>
+  </button>
+
+  <script>
+    // ====== Yardımçılar
+    const \$ = (s) => document.querySelector(s);
+    const formatAZN = (v) => new Intl.NumberFormat('az-AZ', { style: 'currency', currency: 'AZN', maximumFractionDigits: 2 }).format(v||0);
+    const urlParams = new URLSearchParams(location.search);
+    const HOUSEHOLD = urlParams.get('home') || 'default';
+
+    // Ev kodunu göstərin
+    const badge = document.getElementById('householdBadge');
+    badge.innerHTML = `Evin kodu: <span class="font-semibold">${HOUSEHOLD}</span>`;
+
+    // Default tarixlər
+    const todayISO = new Date().toISOString().slice(0,10);
+    document.getElementById('date').value = todayISO;
+    const ym = todayISO.slice(0,7);
+    document.getElementById('monthPicker').value = ym;
+
+    // ====== Firebase Konfiqurasiyası (Dəyişdirin)
+    const firebaseConfig = {
+      apiKey: "PASTE_YOUR_API_KEY",
+      authDomain: "YOUR-PROJECT.firebaseapp.com",
+      projectId: "YOUR-PROJECT",
+      storageBucket: "YOUR-PROJECT.appspot.com",
+      messagingSenderId: "",
+      appId: ""
+    };
+
+    firebase.initializeApp(firebaseConfig);
+    const db = firebase.firestore();
+    const auth = firebase.auth();
+
+    // Anonim giriş (hər iki tərəf üçün kifayət edir)
+    auth.signInAnonymously().catch(console.error);
+
+    // ====== Firestore istinadları
+    function txCollectionRef() {
+      return db.collection('households').doc(HOUSEHOLD).collection('transactions');
+    }
+
+    // ====== Yükləmə və canlı izləmə
+    let unsubscribe = null;
+    function startLiveQuery() {
+      if (unsubscribe) unsubscribe();
+      const month = document.getElementById('monthPicker').value; // yyyy-mm
+      const start = new Date(month + '-01T00:00:00');
+      const end = new Date(start);
+      end.setMonth(end.getMonth() + 1);
+
+      unsubscribe = txCollectionRef()
+        .where('date', '>=', start.toISOString().slice(0,10))
+        .where('date', '<', end.toISOString().slice(0,10))
+        .orderBy('date', 'desc')
+        .onSnapshot(renderList, console.error);
+    }
+
+    // ====== Render
+    let catChart = null;
+    function renderList(snap) {
+      const tbody = document.getElementById('tbody');
+      tbody.innerHTML = '';
+      let sumExp = 0, sumInc = 0, count = 0;
+      const byCat = {};
+
+      snap.forEach(doc => {
+        const tx = { id: doc.id, ...doc.data() };
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+          <td class="py-2 pr-4">${tx.date}</td>
+          <td class="py-2 pr-4">${tx.who || ''}</td>
+          <td class="py-2 pr-4">${tx.type === 'expense' ? 'Xərc' : 'Gəlir'}</td>
+          <td class="py-2 pr-4">${tx.category || ''}</td>
+          <td class="py-2 pr-4">${tx.title || ''}</td>
+          <td class="py-2 pr-4">${formatAZN(tx.amount)}</td>
+          <td class="py-2 pr-4"><button class="text-red-600 hover:underline" data-id="${tx.id}">Sil</button></td>`;
+        tbody.appendChild(tr);
+
+        // Hesab
+        if (tx.type === 'expense') sumExp += Number(tx.amount||0); else sumInc += Number(tx.amount||0);
+        const key = (tx.category || 'Digər');
+        byCat[key] = (byCat[key] || 0) + (tx.type === 'expense' ? Number(tx.amount||0) : 0);
+        count++;
+      });
+
+      document.getElementById('sumExpense').textContent = formatAZN(sumExp);
+      document.getElementById('sumIncome').textContent = formatAZN(sumInc);
+      document.getElementById('count').textContent = count + ' əməliyyat';
+
+      // Sil düymələri
+      tbody.querySelectorAll('button[data-id]').forEach(btn => {
+        btn.addEventListener('click', async (e) => {
+          const id = e.currentTarget.getAttribute('data-id');
+          if (!confirm('Silmək istəyirsiniz?')) return;
+          await txCollectionRef().doc(id).delete();
+        });
+      });
+
+      // Qrafik
+      const labels = Object.keys(byCat);
+      const data = labels.map(k => byCat[k]);
+      const ctx = document.getElementById('catChart').getContext('2d');
+      if (catChart) { catChart.destroy(); }
+      catChart = new Chart(ctx, {
+        type: 'bar',
+        data: { labels, datasets: [{ label: 'Xərc (₼)', data }] },
+        options: { responsive: true, plugins: { legend: { display: false } } }
+      });
+    }
+
+    // ====== Əlavə et
+    document.getElementById('txForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const tx = {
+        date: document.getElementById('date').value,
+        type: document.getElementById('type').value,
+        category: document.getElementById('category').value.trim() || 'Digər',
+        title: document.getElementById('title').value.trim(),
+        amount: Number(document.getElementById('amount').value),
+        who: document.getElementById('who').value,
+        createdAt: firebase.firestore.FieldValue.serverTimestamp()
+      };
+      if (!tx.date || !tx.amount || isNaN(tx.amount)) return alert('Tarix və məbləği düzgün daxil edin.');
+      await txCollectionRef().add(tx);
+      document.getElementById('formMsg').classList.remove('hidden');
+      setTimeout(()=>document.getElementById('formMsg').classList.add('hidden'), 1200);
+      e.target.reset();
+      document.getElementById('date').value = new Date().toISOString().slice(0,10);
+    });
+
+    // ====== Ay dəyişikliyi
+    document.getElementById('monthPicker').addEventListener('change', startLiveQuery);
+
+    // ====== FAB (yuxarıya fokus)
+    document.getElementById('quickAdd').addEventListener('click', () => {
+      document.getElementById('title').focus();
+    });
+
+    // ====== CSV ixrac
+    document.getElementById('exportBtn').addEventListener('click', async () => {
+      const month = document.getElementById('monthPicker').value;
+      const start = new Date(month + '-01T00:00:00');
+      const end = new Date(start); end.setMonth(end.getMonth() + 1);
+      const q = await txCollectionRef()
+        .where('date', '>=', start.toISOString().slice(0,10))
+        .where('date', '<', end.toISOString().slice(0,10))
+        .orderBy('date', 'desc').get();
+      const rows = [['Tarix','Kim','Tip','Kateqoriya','Təsvir','Məbləğ']];
+      q.forEach(doc=>{
+        const t = doc.data();
+        rows.push([t.date, t.who||'', t.type, t.category||'', (t.title||'').replaceAll(',', ' '), t.amount]);
+      });
+      const csv = rows.map(r=>r.join(',')).join('\n');
+      const blob = new Blob([csv], {type:'text/csv;charset=utf-8;'});
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `budce_${HOUSEHOLD}_${month}.csv`;
+      a.click();
+    });
+
+    // ====== Başlat
+    auth.onAuthStateChanged(()=> startLiveQuery());
+
+    // İkonları yüklə
+    window.addEventListener('DOMContentLoaded', () => {
+      lucide.createIcons();
+    });
+  </script>
+
+  <!-- Kiçik məxfilik qeydi -->
+  <footer class="text-center text-xs text-slate-500 py-6">
+    <p>Pulsuz Firebase planı ilə işləyir. Həssas məlumatlar üçün istifadə etməyin.</p>
+  </footer>
+</body>
+</html>
